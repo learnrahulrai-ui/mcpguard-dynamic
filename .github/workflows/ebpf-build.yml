@@ -38,7 +38,9 @@ jobs:
 
       - name: Which bpftool did the Makefile pick
         working-directory: ebpf
-        run: make --eval='show-bpftool:' --eval='	@echo $(BPFTOOL) ;' show-bpftool
+        # One --eval: two would each be parsed as a separate makefile
+        # fragment and the recipe line would arrive before any target.
+        run: make --eval=$'show-bpftool:\n\t@echo $(BPFTOOL) ;' show-bpftool
 
       - name: Build against the checked-in vmlinux.h
         working-directory: ebpf
