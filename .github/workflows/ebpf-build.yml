@@ -1,0 +1,86 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+#
+# This source code is licensed under the MIT license found in the
+# LICENSE file in the root directory of this source tree.
+
+# Builds the BPF objects on a stock Ubuntu kernel and runs the bpftool
+# discovery regression tests. Nothing here loads, attaches or runs a BPF
+# program -- GitHub runners cannot do that, and it is not needed to prove
+# that the build and the discovery logic are correct.
+
+name: eBPF build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang llvm libbpf-dev linux-tools-common make
+
+      - name: Record toolchain and kernel
+        run: |
+          echo "kernel:  $(uname -r)"
+          echo "distro:  $(lsb_release -ds)"
+          clang --version | head -1
+          dpkg-query -W -f='libbpf-dev: ${Version}\n' libbpf-dev
+          echo "bpftool on PATH: $(command -v bpftool || echo none)"
+          bpftool version || echo "bpftool on PATH does not run (fallback will engage)"
+          ls /usr/lib/linux-tools/ 2>/dev/null || echo "no /usr/lib/linux-tools"
+
+      - name: Which bpftool did the Makefile pick
+        working-directory: ebpf
+        run: make --eval='show-bpftool:' --eval='	@echo $(BPFTOOL) ;' show-bpftool
+
+      - name: Build against the checked-in vmlinux.h
+        working-directory: ebpf
+        run: |
+          make clean
+          make
+          ls -l *.bpf.o
+          test "$(ls *.bpf.o | wc -l)" -eq 4
+
+      - name: make clean must not delete the checked-in vmlinux.h
+        working-directory: ebpf
+        run: |
+          make clean
+          test -s vmlinux.h
+          git diff --exit-code -- vmlinux.h
+
+      # The point of this step: regenerate vmlinux.h from this runner's stock
+      # Ubuntu kernel BTF and rebuild against it. That header already defines
+      # __u32 and __u64, so a clean build here is the proof that nothing in
+      # ebpf/ conflicts with a stock vmlinux.h.
+      - name: Build against a vmlinux.h regenerated from the stock kernel BTF
+        working-directory: ebpf
+        run: |
+          if [ ! -r /sys/kernel/btf/vmlinux ]; then
+            echo "runner has no kernel BTF; skipping"
+            exit 0
+          fi
+          cp vmlinux.h /tmp/vmlinux-checked-in.h
+          make vmlinux
+          echo "--- regenerated from $(uname -r) ---"
+          ls -l vmlinux.h
+          grep -c 'typedef unsigned int __u32;' vmlinux.h
+          grep -c '__u64;' vmlinux.h
+          make clean
+          make
+          test "$(ls *.bpf.o | wc -l)" -eq 4
+          cp /tmp/vmlinux-checked-in.h vmlinux.h
+
+      - name: bpftool discovery regression tests
+        run: python3 -m unittest runner.test_bpftool_discovery -v
+
+      - name: Check Python formatting
+        run: |
+          pip install black
+          black --check --diff proxy/ebpf_sandbox.py runner/test_bpftool_discovery.py

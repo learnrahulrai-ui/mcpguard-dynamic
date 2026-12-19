@@ -19,11 +19,15 @@
  *   8. Emit an audit event via perf buffer
  */
 
+/* vmlinux.h must come first: it supplies the kernel types (__u32, __u64,
+ * struct sock, ...) that the libbpf headers below reference. */
+#include "vmlinux.h"
+
 #include <bpf/bpf_core_read.h>
 #include <bpf/bpf_helpers.h>
 #include <bpf/bpf_tracing.h>
+
 #include "common.h"
-#include "vmlinux.h"
 
 char LICENSE[] SEC("license") = "GPL";
 

@@ -25,7 +25,25 @@
 #   sudo make uninstall    # Unload BPF programs and remove pins
 
 CLANG ?= clang
-BPFTOOL_CMD := $(shell if bpftool version >/dev/null 2>&1; then echo bpftool; else find /usr/lib/linux-tools -name bpftool 2>/dev/null | head -n 1; fi)
+
+# Ubuntu's /usr/sbin/bpftool is a wrapper script from linux-tools-common that
+# execs /usr/lib/linux-tools/$(uname -r)/bpftool. On a custom or RC kernel the
+# matching linux-tools-$(uname -r) package does not exist, so the wrapper exits
+# 1 even though a usable bpftool is installed for another kernel version. Prefer
+# the one on PATH when it runs, otherwise pick the first one under
+# LINUX_TOOLS_DIR that does. Override LINUX_TOOLS_DIR to test this discovery.
+LINUX_TOOLS_DIR ?= /usr/lib/linux-tools
+BPFTOOL_CMD := $(shell \
+	if command -v bpftool >/dev/null 2>&1 && bpftool version >/dev/null 2>&1; then \
+		echo bpftool; \
+	else \
+		for candidate in $(LINUX_TOOLS_DIR)/*/bpftool; do \
+			if [ -x "$$candidate" ] && "$$candidate" version >/dev/null 2>&1; then \
+				echo "$$candidate"; \
+				break; \
+			fi; \
+		done; \
+	fi)
 BPFTOOL ?= $(if $(BPFTOOL_CMD),$(BPFTOOL_CMD),bpftool)
 
 # BPF compilation flags
@@ -120,5 +138,8 @@ uninstall:
 	rm -rf $(PIN_PATH)
 	@echo "BPF programs unloaded"
 
+# vmlinux.h is checked in, so clean must not delete it: on some custom and RC
+# kernels regenerating it from the running kernel's BTF produces a header the
+# guards do not compile against. Use `make vmlinux` to regenerate deliberately.
 clean:
-	rm -f $(BPF_OBJS) vmlinux.h
+	rm -f $(BPF_OBJS)
