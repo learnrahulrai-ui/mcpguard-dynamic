@@ -121,8 +121,12 @@ int BPF_PROG(file_guard_open, struct file* file, int ret) {
   if (!s)
     return -1;
 
-  /* Read the file path using bpf_d_path (available since kernel 5.10). */
-  int path_len = bpf_d_path(&file->f_path, s->path_buf, MAX_PATH_LEN);
+  /* Read the file path using bpf_d_path (available since kernel 5.10).
+   * struct file::f_path is const, but bpf_d_path() takes a non-const
+   * struct path *. The helper only reads it, so cast the qualifier away
+   * rather than fail -Wincompatible-pointer-types-discards-qualifiers. */
+  int path_len = bpf_d_path(
+      (struct path*)&file->f_path, s->path_buf, MAX_PATH_LEN);
   if (path_len < 0) {
     /* Cannot read path; deny for safety */
     goto deny;
