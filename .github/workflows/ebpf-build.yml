@@ -61,13 +61,11 @@ jobs:
       #
       #  1. The regenerated header already defines __u32 and __u64, so this
       #     confirms nothing in ebpf/ conflicts with a stock vmlinux.h.
-      #  2. `make vmlinux` is currently broken on recent kernels, and this
-      #     step documents exactly how. It is allowed to fail: the breakage
-      #     predates this branch and is tracked separately, so it must not
-      #     mask a real regression in the steps above.
-      - name: KNOWN BROKEN - rebuild against a regenerated stock vmlinux.h
+      #  2. `make vmlinux` was broken on recent kernels until the
+      #     -Wno-missing-declarations and bpf_d_path const fixes landed.
+      #     This step is now required, so a regression would fail the build.
+      - name: Rebuild against a vmlinux.h regenerated from the stock kernel
         working-directory: ebpf
-        continue-on-error: true
         run: |
           if [ ! -r /sys/kernel/btf/vmlinux ]; then
             echo "runner has no kernel BTF; skipping"
