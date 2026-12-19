@@ -12,10 +12,12 @@ tool call. eBPF configurations fail closed when the kernel programs or maps are
 not available.
 """
 
+import glob
 import ipaddress
 import json
 import logging
 import os
+import shutil
 import socket
 import struct
 import subprocess
@@ -30,6 +32,10 @@ MAX_PATH_LEN = 256
 MAX_PATH_RULES = 32
 MAX_NET_RULES = 16
 MAX_EXEC_RULES = 16
+
+# Where Ubuntu's linux-tools-<version> packages install their per-kernel
+# binaries. Overridable so the discovery logic can be tested without root.
+LINUX_TOOLS_DIR = "/usr/lib/linux-tools"
 
 # BPF pin base path
 PIN_PATH = "/sys/fs/bpf/mcpguard"
@@ -57,22 +63,42 @@ def _str_to_hex(s: str, total_len: int) -> List[str]:
     return [f"0x{b:02x}" for b in padded]
 
 
-def _find_bpftool() -> str:
-    """Find a working bpftool binary, bypassing broken wrappers."""
-    import shutil
-    if shutil.which("bpftool"):
-        try:
-            subprocess.run(["bpftool", "version"], check=True, capture_output=True)
-            return "bpftool"
-        except subprocess.CalledProcessError:
-            pass
+def _bpftool_works(candidate: str) -> bool:
+    """Return True if `candidate` is a bpftool binary that actually runs.
+
+    On Ubuntu, /usr/sbin/bpftool is a wrapper script shipped by
+    linux-tools-common that execs /usr/lib/linux-tools/$(uname -r)/bpftool.
+    On a custom or RC kernel the matching linux-tools-$(uname -r) package
+    does not exist, so the wrapper exits 1 even though a perfectly usable
+    bpftool is installed for some other kernel version.
+    """
     try:
-        res = subprocess.run(["find", "/usr/lib/linux-tools", "-name", "bpftool"], capture_output=True, text=True)
-        if res.stdout.strip():
-            return res.stdout.strip().split('\n')[0]
-    except Exception:
-        pass
+        subprocess.run(
+            [candidate, "version"],
+            check=True,
+            capture_output=True,
+            timeout=10,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return True
+
+
+def _find_bpftool(search_dir: str = LINUX_TOOLS_DIR) -> str:
+    """Find a bpftool that runs, falling back past a broken Ubuntu wrapper.
+
+    Returns the plain name "bpftool" when the one on PATH works (or when no
+    working binary is found at all, so callers surface the normal error).
+    """
+    default = shutil.which("bpftool")
+    if default is not None and _bpftool_works(default):
+        return "bpftool"
+    for candidate in sorted(glob.glob(os.path.join(search_dir, "*", "bpftool"))):
+        if _bpftool_works(candidate):
+            logger.info("bpftool on PATH is unusable; falling back to %s", candidate)
+            return candidate
     return "bpftool"
+
 
 BPFTOOL_CMD = _find_bpftool()
 
